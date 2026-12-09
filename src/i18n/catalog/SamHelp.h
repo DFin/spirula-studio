@@ -48,6 +48,16 @@ SS_MSG(cmd_devices,
     TR("Vulkan aygıtlarını listele ve her birinin taban gereksinimi karşılayıp "
        "karşılamadığını söyle."));
 
+SS_MSG_EN(trk_rectify_data, "Read the source lens from an aligned dataset.");
+SS_MSG_EN(trk_rectify, "Center a square pinhole view at source pixel x,y with the given field of view in degrees.");
+SS_MSG_EN(trk_rectify_roll, "Rotate the crop by this many degrees before masking.");
+SS_MSG_EN(trk_rectify_usage, "Rectification needs both --rectify and --rectify-data. Use a single camera and an output folder.");
+SS_MSG_EN(trk_rectify_options, "Use one in-process worker for the rectified view.");
+SS_MSG_EN(trk_rectify_calibration, "Frame {0} must be registered with a shared lens calibration.");
+SS_MSG_EN(trk_rectify_view, "The rectified view must face a visible source pixel and have a field of view under 150 degrees.");
+SS_MSG_EN(trk_rectify_image, "The stored frame must match the calibrated dimensions and have no EXIF rotation.");
+SS_MSG_EN(trk_rectify_mask, "The mask dimensions do not match the rectified view.");
+
 // ---- segment ----
 
 SS_MSG(seg_text,

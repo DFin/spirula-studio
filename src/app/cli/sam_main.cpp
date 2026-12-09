@@ -25,6 +25,11 @@
 #include "sam/Masking.h"
 #include "app/MaskWorker.h"
 #include "sam/Sam.h"
+#ifdef SS_TOOL_GEOMETRY
+#include "app/MaskRectify.h"
+#include "core/CameraModel.h"
+#include "data/DatasetParser.h"
+#endif
 #ifdef SS_HAVE_VIDEO
 #include "video/Video.h"
 #endif
@@ -117,6 +122,11 @@ void usage() {
     help_row("--memory-frames <n>", H::trk_memory_frames);
     help_row("--max-frames <n>", H::trk_max_frames);
     help_row("--max-size <n>", H::mask_max_size);
+#ifdef SS_TOOL_GEOMETRY
+    help_row("--rectify-data <dir>", H::trk_rectify_data);
+    help_row("--rectify x,y,fov", H::trk_rectify);
+    help_row("--rectify-roll <deg>", H::trk_rectify_roll);
+#endif
     help_row("--out <dir>", H::trk_out);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--keep-prompted", H::trk_keep_prompted);
@@ -207,6 +217,11 @@ struct Options {
     int img_size = 0;
     int detect_every = 1, memory_frames = 0, max_size = 1600;
     std::string mask_mode = "video";
+#ifdef SS_TOOL_GEOMETRY
+    std::string rect_data;
+    std::optional<std::array<float, 3>> rect_view;
+    float rect_roll = 0;
+#endif
 
     // The frames' colour space; they convert to sRGB before the model sees them.
     std::string image_gamut;
@@ -256,6 +271,17 @@ bool parse_args(int argc, char** argv, Options& o) {
                  colorspace::parse_exposure(o.image_exposure_text = next("--image-exposure"),
                                             o.image_exposure)) {}
         else if (a == "--frames") o.frames = next("--frames");
+#ifdef SS_TOOL_GEOMETRY
+        else if (a == "--rectify-data") o.rect_data = next("--rectify-data");
+        else if (a == "--rectify" && parse_floats(next("--rectify"), v, 3))
+            o.rect_view = std::array<float, 3>{v[0], v[1], v[2]};
+        else if (a == "--rectify-roll") {
+            const char* value = next("--rectify-roll");
+            char* end = nullptr;
+            o.rect_roll = std::strtof(value, &end);
+            if (end == value || *end) return false;
+        }
+#endif
         else if (a == "--out") o.out_dir = next("--out");
         else if (a == "--text") o.text = next("--text");
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
@@ -515,6 +541,65 @@ int cmd_segment(const Options& o) {
     return 0;
 }
 
+#ifdef SS_TOOL_GEOMETRY
+std::string image_key(const std::string& path) {
+    std::error_code ec;
+    const auto canonical = fs::weakly_canonical(path, ec);
+    return ec ? fs::path(path).lexically_normal().string() : canonical.string();
+}
+
+camhost::Camera mask_camera(const ParsedDataset& ds, size_t i) {
+    camhost::Camera c;
+    c.width = ds.widths[i]; c.height = ds.heights[i];
+    c.fx = ds.intrins[4 * i]; c.fy = ds.intrins[4 * i + 1];
+    c.cx = ds.intrins[4 * i + 2]; c.cy = ds.intrins[4 * i + 3];
+    c.model = ds.camera_models[i]; c.tier = ds.camera_distortions[i];
+    std::copy_n(ds.dist_coeffs.data() + kCameraDistortionParams * i, kCameraDistortionParams, c.dist);
+    if (!ds.redistort.empty()) {
+        const auto& exact = ds.redistort[i];
+        c.source_model = exact.source_model;
+        std::copy(std::begin(exact.params), std::end(exact.params), std::begin(c.source_params));
+    }
+    return c;
+}
+
+bool same_camera(const camhost::Camera& a, const camhost::Camera& b) {
+    return a.model == b.model && a.tier == b.tier && a.source_model == b.source_model &&
+           a.width == b.width && a.height == b.height &&
+           a.fx == b.fx && a.fy == b.fy && a.cx == b.cx && a.cy == b.cy &&
+           std::equal(std::begin(a.dist), std::end(a.dist), std::begin(b.dist)) &&
+           std::equal(std::begin(a.source_params), std::end(a.source_params), std::begin(b.source_params));
+}
+
+bool plan_mask_view(const Options& o, const std::vector<std::string>& files, app::MaskRectify& rect) {
+    namespace H = spirula::i18n::msg::samhelp;
+    try {
+        DatasetParserConfig config;
+        config.require_image_files = false;
+        const ParsedDataset ds = parse_dataset(o.rect_data, config, "");
+        std::map<std::string, size_t> registered;
+        for (size_t i = 0; i < ds.image_filenames.size(); ++i)
+            registered.emplace(image_key(ds.image_filenames[i]), i);
+        std::optional<camhost::Camera> cam;
+        for (const std::string& file : files) {
+            const auto idx = registered.find(image_key(file));
+            if (idx == registered.end() || (cam && !same_camera(*cam, mask_camera(ds, idx->second)))) {
+                std::fprintf(stderr, "%s\n", format(H::trk_rectify_calibration,
+                                                    {fs::path(file).filename().string()}).c_str());
+                return false;
+            }
+            if (!cam) cam = mask_camera(ds, idx->second);
+        }
+        const auto& v = *o.rect_view;
+        if (cam && rect.plan(*cam, v[0], v[1], v[2], o.rect_roll, 640)) return true;
+        std::fprintf(stderr, "%s\n", H::trk_rectify_view.get());
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s\n", format(cmsg::error_line, {e.what()}).c_str());
+    }
+    return false;
+}
+#endif
+
 int cmd_track(const Options& o) {
     if (o.model.empty() || o.frames.empty()) {
         std::fprintf(stderr, "%s\n", cmsg::sam_track_needs.get());
@@ -540,6 +625,25 @@ int cmd_track(const Options& o) {
     if (o.max_frames > 0 && (int)files.size() > o.max_frames)
         files.resize((size_t)o.max_frames);
 
+    bool rectified = false;
+#ifdef SS_TOOL_GEOMETRY
+    namespace H = spirula::i18n::msg::samhelp;
+    app::MaskRectify rect;
+    rectified = !o.rect_data.empty() || o.rect_view.has_value() || o.rect_roll != 0;
+    if (rectified) {
+        if (o.rect_data.empty() || !o.rect_view || o.out_dir.empty() ||
+            image_key(o.out_dir) == image_key(o.frames)) {
+            std::fprintf(stderr, "%s\n", H::trk_rectify_usage.get());
+            return 2;
+        }
+        if (!o.worker_devices.empty()) {
+            std::fprintf(stderr, "%s\n", H::trk_rectify_options.get());
+            return 2;
+        }
+        if (!plan_mask_view(o, files, rect)) return 1;
+    }
+#endif
+
     // The mask policy lives in sam/Masking.h and the loop in app/MaskFrames.h,
     // both shared with the dataset screen, so the two cannot disagree.
     app::MaskFramesJob job;
@@ -553,14 +657,15 @@ int cmd_track(const Options& o) {
     for (size_t f = 0; f < files.size(); ++f) {
         char name[32];
         std::snprintf(name, sizeof name, "frame_%05zu.png", f);
-        job.frames.push_back({files[f], write ? fs::path(o.out_dir) / name : fs::path(),
+        const auto output_name = rectified ? fs::path(files[f]).stem().string() + ".png" : name;
+        job.frames.push_back({files[f], write ? fs::path(o.out_dir) / output_name : fs::path(),
                               (int64_t)f, write && !o.overlay});
     }
     if (write) fs::create_directories(o.out_dir, ec);
 
     // Children only pay off when there are masks to write; the overlay is
     // drawn in process.
-    if (write && !o.overlay) {
+    if (write && !o.overlay && !rectified) {
         try {
             const unsigned copies = app::workers_per_gpu();
             std::string csv = o.worker_devices;
@@ -581,6 +686,22 @@ int cmd_track(const Options& o) {
     }
 
     app::MaskFramesSinks sinks;
+#ifdef SS_TOOL_GEOMETRY
+    if (rectified) {
+        sinks.prepare = [&](const nn::Image& img, const sfm::ExifTransform& turn,
+                            nn::Image& view, std::string& error) {
+            if (turn.identity() && rect.sample(img, view)) return true;
+            error = H::trk_rectify_image.get();
+            return false;
+        };
+        sinks.restore = [&](sam::Mask& mask, sam::Mask& feature, std::string& error) {
+            const uint8_t outside = job.mask.keep_prompted ? app::kMaskIgnore : app::kMaskKeep;
+            if (rect.restore(mask, outside) && rect.restore(feature, app::kMaskKeep)) return true;
+            error = H::trk_rectify_mask.get();
+            return false;
+        };
+    }
+#endif
     sinks.log = [](const std::string& line) { std::fprintf(stderr, "%s\n", line.c_str()); };
     sinks.warn = sinks.log;
     sinks.done = [&](const app::MaskFrameDone& d) {

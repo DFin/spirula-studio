@@ -53,6 +53,9 @@ struct MaskFramesSinks {
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string&)> log;    // worker output
     std::function<void(const std::string&)> warn;   // a frame skipped
+    // In-process transforms for an optional calibrated model view.
+    std::function<bool(const nn::Image&, const sfm::ExifTransform&, nn::Image&, std::string&)> prepare;
+    std::function<bool(sam::Mask&, sam::Mask&, std::string&)> restore;
     // In the model's frame (`turn` from the stored one), before the feature
     // fold; may replace or cut into `mask`. Called from worker threads too.
     std::function<bool(size_t index, const sfm::ExifTransform& turn, sam::Mask& mask,

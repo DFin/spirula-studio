@@ -180,9 +180,12 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
             continue;
         }
         t0 = nn::now_ms();
+        nn::Image view;
+        if (sinks.prepare && !sinks.prepare(img, turn, view, error)) return false;
+        const nn::Image& input = sinks.prepare ? view : img;
         sam::Mask mask, sky;
         sam::Result overlay;
-        if (!masker.run(img, mask, sinks.overlay ? &overlay : nullptr, f.frame,
+        if (!masker.run(input, mask, sinks.overlay ? &overlay : nullptr, f.frame,
                         job.features ? &sky : nullptr)) {
             error = spirula::i18n::format(lmsg::err_masking_failed_on,
                                           {f.source.filename().string(), masker.lastError()});
@@ -190,8 +193,9 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         }
         stats.model_ms += nn::now_ms() - t0;
         t0 = nn::now_ms();
-        if (sinks.overlay) sinks.overlay(k, img, overlay);
+        if (sinks.overlay) sinks.overlay(k, input, overlay);
         if (!job.train) mask = sam::Mask{};
+        if (sinks.restore && !sinks.restore(mask, sky, error)) return false;
         // Still the way up the model saw it, which is the frame the stencil's
         // shapes were drawn in.
         if (!finish_mask(sinks, k, turn, img.width, img.height, mask, sky, error)) return false;

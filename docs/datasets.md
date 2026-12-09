@@ -151,6 +151,16 @@ geometry tool actually runs. See
 
 ## Masks
 
+For an aligned fisheye dataset, `spirula sam track` can mask a rectified
+view of one camera. Pass `--rectify-data <dataset>`, `--frames <camera-folder>`,
+and `--rectify x,y,fov` with a center in original image pixels and a square
+field of view in degrees. Use `--rectify-roll 180` for an upside-down lens.
+Clicks use the 640 × 640 rectified view's coordinates. The command writes
+original-size PNGs with the input image stems to the specified `--out`
+directory. Pass `--overlay` to preview the rectified model view. With
+**Remove prompted**, pixels outside the crop are kept, so
+you can combine the result with a fixed lens mask using `spirula sam mask`.
+
 A training image's mask comes from up to two places:
 
 - **a mask file** in `masks/`, found by the image's name (`frame.png`,

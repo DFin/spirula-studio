@@ -209,6 +209,7 @@ if(SS_BUILD_SAM)
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/geometry_main.cpp
          ${SS_SRC}/app/GeometryModel.cpp
+         ${SS_SRC}/app/MaskRectify.cpp
          ${SS_SRC}/app/GeometryWarp.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_GEOMETRY=1)
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/DenseProcessing.cpp)
@@ -489,6 +490,13 @@ if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
 endif()
 
 if(SS_BUILD_SAM)
+    add_executable(mask_rectify_test
+        ${SS_SRC}/app/tests/mask_rectify_test.cpp
+        ${SS_SRC}/app/MaskRectify.cpp)
+    ss_configure_app(mask_rectify_test)
+    target_link_libraries(mask_rectify_test PRIVATE ss_nn)
+    add_test(NAME mask_rectify_test COMMAND mask_rectify_test)
+    set_tests_properties(mask_rectify_test PROPERTIES LABELS "cpu;headless")
     add_executable(dense_camera_test
         ${SS_SRC}/app/tests/dense_camera_test.cpp
         ${SS_SRC}/app/GeometryWarp.cpp)
